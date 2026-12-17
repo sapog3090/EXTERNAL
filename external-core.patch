@@ -115,6 +115,15 @@
  
  /// Startup preload priority tiers for graphics pipelines kept resident in RAM.
  const TIER_NONE: u8 = 0;
+@@ -2692,7 +2698,7 @@
+     }
+ 
+     fn finish_spawning(&mut self, initial: usize, started: usize) {
+-        if started > initial && !self.reserves_retired {
++        if (started > initial || (external_burst() && started == initial && started > 1)) && !self.reserves_retired {
+             self.recovery = Some(StartupRecovery::new(initial, started));
+             tracing::info!(initial, ceiling = started, "host pipeline workers: startup recovery enabled");
+         }
 @@ -3305,7 +3311,15 @@
          && std::env::var_os("LARP_PIPELINE_RECOVERY").is_some_and(|v| v == "1")
          && !QUEUE.lock().unwrap_or_else(|e| e.into_inner()).reserves_retired;
@@ -176,9 +185,18 @@
          let Some(bytes) = headroom else {
              self.healthy = None;
              return;
+@@ -3718,7 +3757,7 @@
+         }
+         // start() cannot enqueue until this OnceLock returns. Use the
+         // actual contiguous pool size in case some spawns failed.
+-        if plan.spawn > plan.initial {
++        if plan.spawn > plan.initial || (external_burst() && startup_active()) {
+             QUEUE.lock().unwrap_or_else(|e| e.into_inner()).finish_spawning(plan.initial, started);
+         }
+         started != 0
 --- /dev/null
 +++ b/crates/larp-gpu/src/pipeline/make/burst.rs
-@@ -0,0 +1,39 @@
+@@ -0,0 +1,42 @@
 +#[cfg(test)]
 +mod tests {
 +    use super::*;
@@ -192,6 +210,8 @@
 +    }
 +    #[test]
 +    fn pressure() {
++        assert_eq!(target(8, 8, Some(1200 * MIB)), 1);
++        assert_eq!(target(1, 8, Some(3300 * MIB)), 1);
 +        assert_eq!(target(9, 12, Some(2500 * MIB)), 2);
 +        assert_eq!(target(9, 12, Some(3500 * MIB)), 8);
 +        assert_eq!(target(9, 12, Some(4100 * MIB)), 9);
@@ -211,8 +231,9 @@
 +pub(crate) fn target(active: usize, max: usize, free: Option<u64>) -> usize {
 +    let mb = free.unwrap_or(0) / MIB;
 +    let n = match mb {
-+        0..=3071 => 2,
-+        3072..=3839 => active.saturating_sub(1).max(2),
++        1..=1535 => 1,
++        0 | 1536..=3071 => active.min(2),
++        3072..=3839 => active.saturating_sub(1).max(2).min(active),
 +        3840..=4607 => active,
 +        _ => active + 1,
 +    };
