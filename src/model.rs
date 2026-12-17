@@ -226,6 +226,7 @@ impl Profile {
         for (key, value) in [
             ("NO_MODS", "1"),
             ("SUBMIT_AHEAD", "1"),
+            ("DEFER_LISTS", "auto"),
             ("TEXTURE_DETAIL", "full"),
             ("FRAME_GENERATION", "off"),
             ("LAZY_PIPELINES", "1"),

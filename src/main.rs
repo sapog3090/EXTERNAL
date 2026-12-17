@@ -249,7 +249,7 @@ impl eframe::App for App {
             .show(ctx, |ui| {
                 ui.add_space(25.);
                 ui.heading(RichText::new("EXTERNAL").size(26.).strong().color(GOLD));
-                ui.label("0.2   /   BETA  01");
+                ui.label("0.2   /   BETA  02");
                 ui.add_space(34.);
                 for (i, s) in ["Установка", "Графика", "Движок", "Журнал"]
                     .iter()

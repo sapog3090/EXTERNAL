@@ -131,6 +131,7 @@ fn balanced_settings_reach_engine() {
         ("LARP_TRAFFIC_DENSITY", "40%"),
         ("LARP_IN_WORLD_PIPELINE_WORKERS", "3"),
         ("LARP_NO_MODS", "1"),
+        ("LARP_DEFER_LISTS", "auto"),
     ] {
         assert!(
             cmd.get_envs()

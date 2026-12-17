@@ -132,7 +132,7 @@
 +    let plan = if external_burst() && startup_active() && asked.is_none() {
 +        let free = avail_memory_headroom().map(|(commit, phys)| commit.min(phys));
 +        let (initial, spawn) = burst::pool(logical, free, cap);
-+        let steady = in_world.unwrap_or(3).clamp(1, initial);
++        let steady = in_world.unwrap_or_else(|| burst::gameplay(crate::host::effective_frame_threads(), initial)).clamp(1, initial);
 +        tracing::info!(initial, spawn, steady, "EXTERNAL shader burst");
 +        WorkerPlan { initial, spawn, steady }
 +    } else {
@@ -149,7 +149,7 @@
      initial: usize,
      slots: usize,
      ceiling: usize,
-@@ -3342,10 +3357,34 @@
+@@ -3342,10 +3357,36 @@
      const MAX_GAP: Duration = Duration::from_millis(500);
  
      fn new(initial: usize, ceiling: usize) -> Self {
@@ -172,7 +172,9 @@
 +                Some((since, last)) if now.duration_since(last) <= Self::MAX_GAP => since,
 +                _ => now,
 +            };
-+            let delay = if goal < self.slots { 250 } else { 1500 };
++            let delay = if goal < self.slots { 250 }
++                else if headroom.unwrap_or(0) >= 16 << 30 { 500 }
++                else { 1500 };
 +            if headroom.unwrap_or(0) < RESUME_BYTES || now.duration_since(since) >= Duration::from_millis(delay) {
 +                self.slots = goal;
 +                self.healthy = None;
@@ -185,7 +187,7 @@
          let Some(bytes) = headroom else {
              self.healthy = None;
              return;
-@@ -3718,7 +3757,7 @@
+@@ -3718,7 +3759,7 @@
          }
          // start() cannot enqueue until this OnceLock returns. Use the
          // actual contiguous pool size in case some spawns failed.
@@ -196,7 +198,7 @@
          started != 0
 --- /dev/null
 +++ b/crates/larp-gpu/src/pipeline/make/burst.rs
-@@ -0,0 +1,42 @@
+@@ -0,0 +1,83 @@
 +#[cfg(test)]
 +mod tests {
 +    use super::*;
@@ -223,7 +225,12 @@
 +const MIB: u64 = 1 << 20;
 +pub(crate) fn pool(logical: usize, free: Option<u64>, vendor: Option<usize>) -> (usize, usize) {
 +    let max = logical.clamp(1, 32).min(vendor.unwrap_or(32).max(1));
-+    let initial = (free.unwrap_or(0).saturating_sub(3072 * MIB) / (768 * MIB)).clamp(2, 6) as usize;
++    let initial = match free {
++        Some(n) if n < 1536 * MIB => 1,
++        Some(n) if n >= 16384 * MIB => ((n - 6144 * MIB) / (1536 * MIB)).clamp(6, 16) as usize,
++        Some(n) => (n.saturating_sub(3072 * MIB) / (768 * MIB)).clamp(2, 6) as usize,
++        None => 2,
++    };
 +    (initial.min(max), max)
 +}
 +// Headroom already reflects active compiler jobs. Admit one more only after
@@ -231,13 +238,49 @@
 +pub(crate) fn target(active: usize, max: usize, free: Option<u64>) -> usize {
 +    let mb = free.unwrap_or(0) / MIB;
 +    let n = match mb {
-+        1..=1535 => 1,
-+        0 | 1536..=3071 => active.min(2),
++        0..=1535 if free.is_some() => 1,
++        0..=3071 => active.min(2),
 +        3072..=3839 => active.saturating_sub(1).max(2).min(active),
 +        3840..=4607 => active,
 +        _ => active + 1,
 +    };
 +    n.min(max)
++}
++
++#[test]
++fn hardware_matrix() {
++    for logical in 1..=128 {
++        for limit in [None, Some(1), Some(4), Some(16)] {
++            for gib in [1, 2, 4, 8, 12, 16, 24, 32, 64, 128] {
++                let (active, max) = pool(logical, Some(gib * 1024 * MIB), limit);
++                assert!(
++                    (1..=max).contains(&active) && max <= logical.min(32).min(limit.unwrap_or(32))
++                );
++                if gib == 1 {
++                    assert_eq!(active, 1);
++                }
++                let steady = gameplay(logical, active);
++                assert!((1..=active).contains(&steady));
++                if logical <= 4 {
++                    assert_eq!(steady, 1);
++                }
++                for mb in [0, 1, 1000, 1536, 3072, 4096, 8192] {
++                    let n = target(active, max, Some(mb * MIB));
++                    assert!((1..=max).contains(&n));
++                    if mb < 1536 {
++                        assert_eq!(n, 1);
++                    }
++                }
++            }
++        }
++    }
++    assert_eq!(gameplay(12, 6), 3);
++    assert!(pool(32, Some(48 * 1024 * MIB), None).0 > 6);
++}
++
++// Leave at least three out of four frame threads for foreground work.
++pub(crate) fn gameplay(frame_threads: usize, initial: usize) -> usize {
++    (frame_threads / 4).clamp(1, 4).min(initial)
 +}
 --- /dev/null
 +++ b/bench_pacing.rs
@@ -300,3 +343,204 @@
 +export CXX_x86_64_pc_windows_gnullvm=x86_64-w64-mingw32-clang++
 +export AR_x86_64_pc_windows_gnullvm=llvm-ar
 +cargo build --locked --release --target x86_64-pc-windows-gnullvm -p larp --bin vodka -j 5
+--- a/crates/larp-gpu/src/list/thin.rs
++++ b/crates/larp-gpu/src/list/thin.rs
+@@ -94,6 +94,7 @@
+ 
+ mod adapt;
+ mod trace;
++mod order;
+ use trace::RecordingTrace;
+ 
+ /// `LARP_DEFER_LISTS=auto` ([`adapt`]).
+@@ -1911,7 +1912,7 @@
+     by_size: bool,
+ ) -> (Option<Arc<Recording>>, usize) {
+     if pending.len() > 1 && (by_size || pending.iter().any(|r| r.kind != 0)) {
+-        pending.sort_by_cached_key(|r| std::cmp::Reverse(work_key(r, by_size)));
++        order::largest_first(pending, |r| work_key(r, by_size));
+     }
+     if pending.len() >= 16 {
+         // Pending holds the pointers live. Rank duplicates by their first slot.
+@@ -1984,8 +1985,8 @@
+     let mut inline_lists = 0usize;
+     let mut waits = 0usize;
+     let mut out = Vec::with_capacity(lists.len());
+-    let mut slots: Vec<Option<Arc<Recording>>> = Vec::with_capacity(lists.len());
+-    let mut pending: Vec<Arc<Recording>> = Vec::new();
++    let mut slots = smallvec::SmallVec::<[Option<Arc<Recording>>; 16]>::with_capacity(lists.len());
++    let mut pending = smallvec::SmallVec::<[Arc<Recording>; 16]>::new();
+     // Pre-mark every incomplete recording in this batch before closing any list
+     // so workers waking or hitting a chunk boundary immediately see the full
+     // batch (including large recordings near the end of `lists`).
+--- /dev/null
++++ b/crates/larp-gpu/src/list/thin/order.rs
+@@ -0,0 +1,47 @@
++#[cfg(test)]
++mod tests {
++    use super::*;
++    #[test]
++    fn stable_and_once() {
++        for n in 0..=96 {
++            let mut jobs: Vec<_> = (0..n).map(|i| ((i * 17 + n) % 5, i)).collect();
++            let mut baseline = jobs.clone();
++            baseline.sort_by_key(|x| std::cmp::Reverse(x.0));
++            let mut reads = vec![0; n];
++            largest_first(&mut jobs, |v| {
++                reads[v.1] += 1;
++                v.0
++            });
++            assert_eq!(jobs, baseline);
++            assert!(reads.into_iter().all(|v| v <= 1));
++        }
++    }
++}
++
++// Snapshot each changing priority exactly once. For small batches the keys
++// stay on the stack; equal priorities keep their original submission order.
++pub(crate) fn largest_first<T, K: Ord + Copy + Default>(
++    jobs: &mut [T],
++    mut key: impl FnMut(&T) -> K,
++) {
++    if jobs.len() < 2 {
++        return;
++    }
++    if jobs.len() > 16 {
++        jobs.sort_by_cached_key(|v| std::cmp::Reverse(key(v)));
++        return;
++    }
++    let mut keys = [K::default(); 16];
++    for i in 0..jobs.len() {
++        let k = key(&jobs[i]);
++        let mut j = i;
++        while j > 0 && keys[j - 1] < k {
++            keys[j] = keys[j - 1];
++            j -= 1;
++        }
++        keys[j] = k;
++        if i != j {
++            jobs[j..=i].rotate_right(1);
++        }
++    }
++}
+--- a/crates/larp-gpu/src/pipeline.rs
++++ b/crates/larp-gpu/src/pipeline.rs
+@@ -139,6 +139,16 @@
+ /// Only sheds a slot when the disk entry contains the held bytes.
+ pub(crate) fn shed_dxil() {
+     if !shed_dxil_enabled() {
++        return;
++    }
++    let Some(_scan) = residency::acquire() else { return };
++    let bytes = KEPT[3].load(std::sync::atomic::Ordering::Relaxed);
++    if bytes == 0 { return; }
++    static AUTO: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    if *AUTO.get_or_init(|| std::env::var_os("LARP_SHED_DXIL").is_none())
++        && residency::keep(bytes, make::avail_memory_headroom())
++    {
++        tracing::debug!(retained_mb = bytes >> 20, "EXTERNAL retained warm DXIL");
+         return;
+     }
+     let snapshot: Vec<Arc<Shader>> = {
+@@ -1304,6 +1314,7 @@
+ pub(crate) mod host;
+ pub(crate) mod samplers;
+ mod make;
++mod residency;
+ mod manifest;
+ 
+ pub use host::compiler_guard::with_offline_shader;
+--- /dev/null
++++ b/crates/larp-gpu/src/pipeline/residency.rs
+@@ -0,0 +1,39 @@
++#[cfg(test)]
++mod tests {
++    use super::*;
++    #[test]
++    fn budget() {
++        assert!(!keep(1, None));
++        assert!(!keep(1, Some((4 * GIB, 16 * GIB))));
++        assert!(!keep(1, Some((16 * GIB, 4 * GIB))));
++        assert!(keep(275 << 20, Some((12 * GIB, 9 * GIB))));
++        assert!(!keep(513 << 20, Some((30 * GIB, 30 * GIB))));
++    }
++    #[test]
++    fn concurrent_scans() {
++        let g = acquire().unwrap();
++        std::thread::spawn(|| assert!(acquire().is_none()))
++            .join()
++            .unwrap();
++        drop(g);
++        assert!(acquire().is_some());
++    }
++}
++
++use std::sync::{Mutex, MutexGuard, TryLockError};
++const GIB: u64 = 1 << 30;
++// Only skip the opportunistic sweep when both commit and resident budgets
++// have ample headroom. Re-evaluate on every drain, including later levels.
++pub(crate) fn keep(bytes: u64, headroom: Option<(u64, u64)>) -> bool {
++    bytes <= 512 << 20 && headroom.is_some_and(|(commit, phys)| commit.min(phys) >= 8 * GIB)
++}
++// A startup fence, a render phase and multiple draining workers can all
++// attempt the same disk verification. Never queue another sweep behind one.
++pub(crate) fn acquire() -> Option<MutexGuard<'static, ()>> {
++    static SCAN: Mutex<()> = Mutex::new(());
++    match SCAN.try_lock() {
++        Ok(g) => Some(g),
++        Err(TryLockError::Poisoned(e)) => Some(e.into_inner()),
++        Err(TryLockError::WouldBlock) => None,
++    }
++}
+--- /dev/null
++++ b/bench_order.rs
+@@ -0,0 +1,49 @@
++#[path = "crates/larp-gpu/src/list/thin/order.rs"]
++mod order;
++use std::{
++    hint::black_box,
++    sync::{
++        Arc,
++        atomic::{AtomicU64, Ordering::Relaxed},
++    },
++    time::Instant,
++};
++struct Job(bool, AtomicU64);
++fn run(items: &[Arc<Job>], new: bool) -> f64 {
++    let mut jobs = items.to_vec();
++    let count = 150000;
++    let key = |v: &Arc<Job>| (v.0, v.1.load(Relaxed));
++    let start = Instant::now();
++    for i in 0..count {
++        jobs.clone_from_slice(items);
++        jobs.rotate_left(i % items.len());
++        if new {
++            order::largest_first(&mut jobs, key)
++        } else {
++            jobs.sort_by_cached_key(|v| std::cmp::Reverse(key(v)))
++        }
++        black_box(&jobs);
++    }
++    start.elapsed().as_nanos() as f64 / count as f64
++}
++fn main() {
++    for n in [2, 4, 8, 12, 16, 24, 48] {
++        let items: Vec<_> = (0..n)
++            .map(|i| Arc::new(Job(i % 3 == 0, AtomicU64::new((i * 37 + 13) % 17))))
++            .collect();
++        let mut values = [vec![], vec![]];
++        for i in 0..6 {
++            for j in 0..2 {
++                let k = (i + j) % 2;
++                values[k].push(run(&items, k == 1));
++            }
++        }
++        for v in &mut values {
++            v.sort_by(f64::total_cmp);
++        }
++        println!(
++            "n={n}  original={:.1} ns  current={:.1} ns",
++            values[0][3], values[1][3]
++        );
++    }
++}
