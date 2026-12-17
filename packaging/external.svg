@@ -1,1 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128"><rect width="128" height="128" rx="24" fill="#171522"/><path stroke="#ffa064" stroke-width="16" d="M28 34h72M28 64h52M28 94h72"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="-20 -22 144 144">
+  <title>EXTERNAL</title>
+  <defs>
+    <linearGradient id="peach" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop stop-color="#fcc294"/>
+      <stop offset="1" stop-color="#f39e74"/>
+    </linearGradient>
+  </defs>
+  <rect x="-20" y="-22" width="144" height="144" rx="30" fill="#191917"/>
+  <path fill="url(#peach)" d="M20 0H104L90 20H36L32 40H72L68 60H28L24 80H78L84 100H0Z"/>
+</svg>

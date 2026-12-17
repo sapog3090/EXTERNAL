@@ -1,3 +1,5 @@
+<img src="packaging/external.png" width="88" alt="EXTERNAL">
+
 # EXTERNAL 0.2 · Beta 2
 
 Лаунчер на Rust и egui для Windows и Linux. Управляет запуском, подготовкой шейдеров и профилем графики. EXTERNAL Core — наша модификация VODKA 0.7.7. Игра, моды и проприетарные компоненты в комплект не входят.

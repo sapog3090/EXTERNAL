@@ -21,6 +21,7 @@ struct App {
     logs: String,
     pending: Option<std::sync::mpsc::Receiver<String>>,
     smoke: bool,
+    logo: egui::TextureHandle,
 }
 impl App {
     fn save_profile(&self) -> Result<(), String> {
@@ -248,7 +249,15 @@ impl eframe::App for App {
             .exact_width(190.)
             .show(ctx, |ui| {
                 ui.add_space(25.);
-                ui.heading(RichText::new("EXTERNAL").size(26.).strong().color(GOLD));
+                ui.horizontal(|ui| {
+                    ui.image((self.logo.id(), egui::vec2(36., 36.)));
+                    ui.label(
+                        RichText::new("EXTERNAL")
+                            .size(19.)
+                            .strong()
+                            .color(egui::Color32::from_rgb(241, 235, 222)),
+                    );
+                });
                 ui.label("0.2   /   BETA  02");
                 ui.add_space(34.);
                 for (i, s) in ["Установка", "Графика", "Движок", "Журнал"]
@@ -371,8 +380,15 @@ fn main() -> Result<(), String> {
         };
     }
     let smoke = args.iter().any(|s| s == "--smoke");
+    let icon = eframe::icon_data::from_png_bytes(include_bytes!("../packaging/external.png"))
+        .map_err(err)?;
+    let pixels = egui::ColorImage::from_rgba_unmultiplied(
+        [icon.width as usize, icon.height as usize],
+        &icon.rgba,
+    );
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
+            .with_icon(icon)
             .with_inner_size([960., 580.])
             .with_min_inner_size([710., 460.]),
         ..Default::default()
@@ -390,6 +406,11 @@ fn main() -> Result<(), String> {
                 s.visuals.selection.bg_fill = Color32::from_rgb(124, 67, 44);
             });
             Ok(Box::new(App {
+                logo: cc.egui_ctx.load_texture(
+                    "external-logo",
+                    pixels,
+                    egui::TextureOptions::LINEAR,
+                ),
                 p,
                 dir,
                 status,

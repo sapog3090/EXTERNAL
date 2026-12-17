@@ -11,11 +11,12 @@ export CXX_x86_64_pc_windows_gnullvm=x86_64-w64-mingw32-clang++
 mkdir -p target/static dist
 cp "$LLVM_MINGW/x86_64-w64-mingw32/lib/libunwind.a" target/static/libunwind.dll.a
 cargo build --locked --release --target x86_64-unknown-linux-gnu
-cargo rustc --locked --release --target x86_64-pc-windows-gnullvm -- -L native=target/static
+(cd packaging && x86_64-w64-mingw32-windres external.rc -O coff -o ../target/static/external-icon.o)
+cargo rustc --locked --release --target x86_64-pc-windows-gnullvm -- -L native=target/static -C link-arg=target/static/external-icon.o
 cp target/x86_64-pc-windows-gnullvm/release/external.exe dist/EXTERNAL.exe
 app=$(mktemp -d)
 trap 'rm -rf "$app"' EXIT
-cp packaging/external.{desktop,svg} COPYING NOTICES.txt packaging/LLVM-LICENSE.txt "$app/"
+cp packaging/external.{desktop,svg,png} COPYING NOTICES.txt packaging/LLVM-LICENSE.txt "$app/"
 cp target/x86_64-unknown-linux-gnu/release/external "$app/AppRun"
 chmod 755 "$app"
 ln -s external.svg "$app/.DirIcon"

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="1000" viewBox="0 0 104 100">
+  <title>EXTERNAL</title>
+  <defs>
+    <linearGradient id="peach" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop stop-color="#fcc294"/>
+      <stop offset="1" stop-color="#f39e74"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#peach)" d="M20 0H104L90 20H36L32 40H72L68 60H28L24 80H78L84 100H0Z"/>
+</svg>
