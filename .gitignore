@@ -1,0 +1,7 @@
+*
+!/*.py
+!/.gitignore
+!/NOTICES.txt
+!/COPYING
+!/README.md
+!/external-core.patch
