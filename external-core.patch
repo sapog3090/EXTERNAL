@@ -353,6 +353,15 @@
  use trace::RecordingTrace;
  
  /// `LARP_DEFER_LISTS=auto` ([`adapt`]).
+@@ -1837,7 +1838,7 @@
+         priority = prio_mode.label(),
+         disable_throttling = prio_mode.disable_throttling(),
+         cores = if fast_cores { "fast" } else { "all" },
+-        "deferred lists: list calls are written down and translated by threads of ours (LARP_DEFER_LISTS=1, or auto: as tried)"
++        "OO FUCK IT A SO FAT DOG | deferred lists: list calls are written down and translated by threads of ours (LARP_DEFER_LISTS=1, or auto: as tried)"
+     );
+ }
+ 
 @@ -1911,7 +1912,7 @@
      by_size: bool,
  ) -> (Option<Arc<Recording>>, usize) {
@@ -362,7 +371,17 @@
      }
      if pending.len() >= 16 {
          // Pending holds the pointers live. Rank duplicates by their first slot.
-@@ -1984,8 +1985,8 @@
+@@ -1920,7 +1921,8 @@
+         for (rank, rec) in pending.iter().enumerate() {
+             ranks.entry(Arc::as_ptr(rec) as usize).or_insert(rank);
+         }
+-        let mut slots = vec![None; pending.len()];
++        let mut slots = smallvec::SmallVec::<[Option<Arc<Recording>>; 32]>::new();
++        slots.resize_with(pending.len(), || None);
+         let mut ready = held(queue);
+         for _ in 0..ready.queue.len() {
+             let rec = ready.queue.pop_front().unwrap();
+@@ -1984,8 +1986,8 @@
      let mut inline_lists = 0usize;
      let mut waits = 0usize;
      let mut out = Vec::with_capacity(lists.len());
@@ -375,7 +394,7 @@
      // batch (including large recordings near the end of `lists`).
 --- /dev/null
 +++ b/crates/larp-gpu/src/list/thin/order.rs
-@@ -0,0 +1,47 @@
+@@ -0,0 +1,45 @@
 +#[cfg(test)]
 +mod tests {
 +    use super::*;
@@ -405,22 +424,20 @@
 +    if jobs.len() < 2 {
 +        return;
 +    }
-+    if jobs.len() > 16 {
++    if jobs.len() > 32 {
 +        jobs.sort_by_cached_key(|v| std::cmp::Reverse(key(v)));
 +        return;
 +    }
-+    let mut keys = [K::default(); 16];
++    let mut keys = [K::default(); 32];
 +    for i in 0..jobs.len() {
 +        let k = key(&jobs[i]);
 +        let mut j = i;
 +        while j > 0 && keys[j - 1] < k {
 +            keys[j] = keys[j - 1];
++            jobs.swap(j, j - 1);
 +            j -= 1;
 +        }
 +        keys[j] = k;
-+        if i != j {
-+            jobs[j..=i].rotate_right(1);
-+        }
 +    }
 +}
 --- a/crates/larp-gpu/src/pipeline.rs
@@ -542,5 +559,33 @@
 +            "n={n}  original={:.1} ns  current={:.1} ns",
 +            values[0][3], values[1][3]
 +        );
++    }
++}
+--- /dev/null
++++ b/check_order.rs
+@@ -0,0 +1,25 @@
++#[path = "crates/larp-gpu/src/list/thin/order.rs"]
++mod order;
++use std::alloc::{GlobalAlloc, Layout, System};
++use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
++static COUNT: AtomicUsize = AtomicUsize::new(0);
++struct Meter;
++#[global_allocator]
++static ALLOC: Meter = Meter;
++unsafe impl GlobalAlloc for Meter {
++    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
++        COUNT.fetch_add(1, Relaxed);
++        unsafe { System.alloc(l) }
++    }
++    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
++        unsafe { System.dealloc(p, l) }
++    }
++}
++fn main() {
++    for n in 2..=32 {
++        let mut jobs: Vec<_> = (0..n).rev().collect();
++        let before = COUNT.load(Relaxed);
++        order::largest_first(&mut jobs, |i| (*i % 3 == 0, i % 5));
++        assert_eq!(COUNT.load(Relaxed) - before, 0, "n={n}");
 +    }
 +}

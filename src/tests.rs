@@ -139,3 +139,20 @@ fn balanced_settings_reach_engine() {
         );
     }
 }
+
+#[test]
+fn core_catalog_is_complete_and_searchable() {
+    let names = components();
+    assert_eq!(names.len(), 410);
+    assert_eq!(
+        names
+            .values()
+            .collect::<std::collections::BTreeSet<_>>()
+            .len(),
+        names.len()
+    );
+    assert_eq!(
+        names["crates/larp-gpu/src/list/thin.rs"],
+        "OO FUCK IT A SO FAT DOG"
+    );
+}

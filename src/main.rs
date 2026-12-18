@@ -12,7 +12,12 @@ use std::{
 #[cfg(test)]
 mod tests;
 const GOLD: Color32 = Color32::from_rgb(255, 176, 112);
+fn components() -> std::collections::BTreeMap<String, String> {
+    serde_json::from_str(include_str!("components.json")).expect("invalid Core catalog")
+}
 struct App {
+    names: std::collections::BTreeMap<String, String>,
+    query: String,
     p: Profile,
     dir: PathBuf,
     status: String,
@@ -258,9 +263,9 @@ impl eframe::App for App {
                             .color(egui::Color32::from_rgb(241, 235, 222)),
                     );
                 });
-                ui.label("0.2   /   BETA  02");
+                ui.label("0.3   /   BETA  01");
                 ui.add_space(34.);
-                for (i, s) in ["Установка", "Графика", "Движок", "Журнал"]
+                for (i, s) in ["Установка", "Графика", "Движок", "Журнал", "Компоненты"]
                     .iter()
                     .enumerate()
                 {
@@ -277,7 +282,30 @@ impl eframe::App for App {
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.add_space(20.);
             egui::ScrollArea::vertical().show(ui, |ui| {
-                if self.tab == 3 {
+                if self.tab == 4 {
+                    ui.heading("Core 0.3 · Cabinet of Suspicious Animals");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.query)
+                            .hint_text("Поиск по названию или пути")
+                            .desired_width(f32::INFINITY),
+                    );
+                    let needle = self.query.trim().to_lowercase();
+                    let rows: Vec<_> = self
+                        .names
+                        .iter()
+                        .filter(|(path, name)| {
+                            needle.is_empty()
+                                || path.to_lowercase().contains(&needle)
+                                || name.to_lowercase().contains(&needle)
+                        })
+                        .collect();
+                    ui.label(format!("Найдено {} из {}", rows.len(), self.names.len()));
+                    for (path, name) in rows {
+                        ui.separator();
+                        ui.label(RichText::new(name).color(GOLD).strong());
+                        ui.small(path);
+                    }
+                } else if self.tab == 3 {
                     ui.heading("Журнал запусков");
                     ui.label("Выберите .core.log для анализа FPS или .log для просмотра вывода.");
                     ui.label(&self.logs);
@@ -414,6 +442,8 @@ fn main() -> Result<(), String> {
                 p,
                 dir,
                 status,
+                names: components(),
+                query: String::new(),
                 tab: 0,
                 child: None,
                 logs: String::new(),

@@ -20,3 +20,4 @@
 !/legacy/
 !/legacy/*.py
 !/legacy/README.md
+!/src/components.json
