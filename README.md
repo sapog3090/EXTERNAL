@@ -1,22 +1,23 @@
 <img src="packaging/external.png" width="88" alt="EXTERNAL">
 
-# EXTERNAL 0.3 · Beta 1
+# EXTERNAL 1.0 SUPER · предварительный выпуск
 
 Лаунчер на Rust и egui для Windows и Linux. Управляет запуском, подготовкой шейдеров и профилем графики. EXTERNAL Core — наша модификация VODKA 0.7.7. Игра, моды и проприетарные компоненты в комплект не входят.
 
-[Скачать бету](https://github.com/sapog3090/EXTERNAL/releases/tag/v0.3.0-beta.1) · [Сообщить о проблеме](https://github.com/sapog3090/EXTERNAL/issues/new) · [Предыдущая версия](https://github.com/sapog3090/EXTERNAL/releases/tag/v0.2.0-beta.2)
+[Скачать 1.0 SUPER](https://github.com/sapog3090/EXTERNAL/releases/tag/v1.0.0-super) · [Сообщить о проблеме](https://github.com/sapog3090/EXTERNAL/issues/new) · [Предыдущая версия](https://github.com/sapog3090/EXTERNAL/releases/tag/v0.3.0-beta.1)
 
 | Файл | Назначение |
 |---|---|
 | EXTERNAL.exe | Графический лаунчер для Windows x64 |
 | EXTERNAL-x86_64.AppImage | Лаунчер для Linux x64, Python и GTK не требуются |
 | EXTERNAL-Core.exe | Движок для подготовленной среды VODKA, в Linux работает через Proton |
+| EXTERNAL-Core-DLLs.zip | Библиотеки для Core и их лицензия |
 | SHA256SUMS | Контрольные суммы файлов релиза |
 
 ## Установка
 
 1. Подготовьте свои файлы игры и рабочую среду [VODKA 0.7.7](https://github.com/skuza-oss/vodka/releases/tag/v0.7.7). Для Core требуется процессор x86-64-v3. В Linux нужны драйвер Vulkan, umu-run и настроенный GE-Proton. Для окна лаунчера нужен OpenGL.
-2. Скопируйте папку среды в отдельную папку runtime-core. Только в копии замените vodka.exe файлом EXTERNAL-Core.exe, переименовав его в vodka.exe. Положите рядом libc++.dll, libunwind.dll и libwinpthread-1.dll из x86_64-w64-mingw32/bin [LLVM-MinGW UCRT](https://github.com/mstorsjo/llvm-mingw/releases). Мы собирали с версией 20261215. Можно начать со штатной среды, тогда оптимизации Core недоступны.
+2. Скопируйте папку среды в отдельную папку runtime-core. Только в копии замените vodka.exe файлом EXTERNAL-Core.exe, переименовав его в vodka.exe. Распакуйте рядом три библиотеки из EXTERNAL-Core-DLLs.zip. Они взяты из [LLVM-MinGW UCRT](https://github.com/mstorsjo/llvm-mingw/releases) версии 20261215. Можно начать со штатной среды, тогда оптимизации Core недоступны.
 3. Откройте EXTERNAL.exe или выполните в Linux следующие команды.
 
 ```sh
@@ -61,6 +62,10 @@ bash build-core.sh
 Результат находится в target/x86_64-pc-windows-gnullvm/release/vodka.exe. Опции лаунчера — `--check` проверяет основные файлы, `--dry-run` загружает модули без игрового сеанса, `--smoke` открывает и закрывает окно, `--report ПУТЬ` анализирует журнал (вывод в терминал Linux).
 
 Лицензия GPL-3.0-or-later. См. COPYING, NOTICES.txt и packaging/LLVM-LICENSE.txt.
+
+## Изменения 1.0 SUPER
+
+Каталог содержит 411 компонентов с новыми шуточными названиями и поиском по исходному пути. Название **OO FUCK IT A SO FAT DOG** сохранено. Вычисление количества периодов кадра использует 64-битное деление для обычных значений и исходное 128-битное для больших значений. Для очередей из 16–32 команд Core использует таблицу на стеке вместо выделения памяти под хеш-таблицу, сохраняя порядок одинаковых записей. Отдельный микробенчмарк находится в `bench_tick_division.rs` в исходниках Core. Ускорение FPS, влияние на энергопотребление и качество кадра в игре не проверены. Настройки графики и ограничения кадров не изменены.
 
 ## Изменения 0.3 Beta 1
 

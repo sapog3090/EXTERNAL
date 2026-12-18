@@ -263,7 +263,7 @@ impl eframe::App for App {
                             .color(egui::Color32::from_rgb(241, 235, 222)),
                     );
                 });
-                ui.label("0.3   /   BETA  01");
+                ui.label("1.0   /   SUPER");
                 ui.add_space(34.);
                 for (i, s) in ["Установка", "Графика", "Движок", "Журнал", "Компоненты"]
                     .iter()
@@ -283,7 +283,7 @@ impl eframe::App for App {
             ui.add_space(20.);
             egui::ScrollArea::vertical().show(ui, |ui| {
                 if self.tab == 4 {
-                    ui.heading("Core 0.3 · Cabinet of Suspicious Animals");
+                    ui.heading("Core 1.0 SUPER · The Goblin FPS Circus");
                     ui.add(
                         egui::TextEdit::singleline(&mut self.query)
                             .hint_text("Поиск по названию или пути")
@@ -422,7 +422,7 @@ fn main() -> Result<(), String> {
         ..Default::default()
     };
     eframe::run_native(
-        "EXTERNAL Beta",
+        "EXTERNAL 1.0 SUPER",
         options,
         Box::new(move |cc| {
             cc.egui_ctx.set_visuals(egui::Visuals::dark());

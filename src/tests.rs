@@ -143,7 +143,7 @@ fn balanced_settings_reach_engine() {
 #[test]
 fn core_catalog_is_complete_and_searchable() {
     let names = components();
-    assert_eq!(names.len(), 410);
+    assert_eq!(names.len(), 411);
     assert_eq!(
         names
             .values()
@@ -154,5 +154,35 @@ fn core_catalog_is_complete_and_searchable() {
     assert_eq!(
         names["crates/larp-gpu/src/list/thin.rs"],
         "OO FUCK IT A SO FAT DOG"
+    );
+}
+
+#[test]
+fn super_catalog_keeps_the_fat_dog_and_names_performance_components() {
+    let names = components();
+    assert_eq!(
+        names["crates/larp-gpu/src/list/thin.rs"],
+        "OO FUCK IT A SO FAT DOG"
+    );
+    assert_eq!(
+        names["crates/larp-gpu/src/frame/adaptive.rs"],
+        "The Turbo Goose Fights a Sleepy Stopwatch"
+    );
+    assert_eq!(
+        names["crates/larp-gpu/src/list/thin/order.rs"],
+        "Grandma Drift-Sorts the Apocalypse"
+    );
+    assert_eq!(
+        names["crates/larp-gpu/src/pipeline/make/burst.rs"],
+        "Nuclear Noodles Summon the Shader Goblins"
+    );
+}
+
+#[test]
+fn super_catalog_covers_the_new_frame_timer() {
+    let names = components();
+    assert_eq!(
+        names["crates/larp-gpu/src/frame/tick_division.rs"],
+        "A Furious Stopwatch Divides by a Turbo Potato"
     );
 }

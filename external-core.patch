@@ -1,15 +1,25 @@
 --- a/crates/larp-gpu/src/frame.rs
 +++ b/crates/larp-gpu/src/frame.rs
-@@ -17,6 +17,8 @@
+@@ -17,6 +17,9 @@
  use crate::object::{HRESULT, S_FALSE, S_OK, This};
  
  pub mod mip_limits;
 +mod adaptive;
++mod tick_division;
 +static ADAPTIVE: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var("EXTERNAL_PACING").as_deref() == Ok("adaptive"));
  
  /// What a wait returns when its time is up first.
  const TIMEOUT: HRESULT = S_FALSE;
-@@ -266,7 +268,11 @@
+@@ -212,7 +215,7 @@
+     let period = interval.as_nanos().max(1);
+     let poll = limit < interval;
+     let after = last.checked_add(1)?;
+-    let next = first.checked_add(u64::try_from(elapsed.as_nanos() / period).ok()?)?.checked_add(1)?.max(after);
++    let next = first.checked_add(u64::try_from(tick_division::periods(elapsed.as_nanos(), period)).ok()?)?.checked_add(1)?.max(after);
+     let at = u128::from(next - first).checked_mul(period)?;
+     let remaining = at.saturating_sub(elapsed.as_nanos());
+     let (tick, hr, planned) = if limit.as_nanos() >= remaining && next > after {
+@@ -266,7 +269,11 @@
      let (blocked, _late) = if planned.is_zero() {
          (Duration::ZERO, Duration::ZERO)
      } else if let Some(deadline) = start.checked_add(target) {
@@ -362,7 +372,7 @@
      );
  }
  
-@@ -1911,7 +1912,7 @@
+@@ -1911,20 +1912,35 @@
      by_size: bool,
  ) -> (Option<Arc<Recording>>, usize) {
      if pending.len() > 1 && (by_size || pending.iter().any(|r| r.kind != 0)) {
@@ -371,17 +381,40 @@
      }
      if pending.len() >= 16 {
          // Pending holds the pointers live. Rank duplicates by their first slot.
-@@ -1920,7 +1921,8 @@
+         let mut ranks = crate::host::FastMap::default();
+-        ranks.reserve(pending.len());
++        let mut small_ranks = (pending.len() <= 32).then(order::SmallRanks::new);
++        if small_ranks.is_none() {
++            ranks.reserve(pending.len());
++        }
          for (rank, rec) in pending.iter().enumerate() {
-             ranks.entry(Arc::as_ptr(rec) as usize).or_insert(rank);
-         }
+-            ranks.entry(Arc::as_ptr(rec) as usize).or_insert(rank);
+-        }
 -        let mut slots = vec![None; pending.len()];
++            let ptr = Arc::as_ptr(rec) as usize;
++            if let Some(small_ranks) = &mut small_ranks {
++                small_ranks.insert_first(ptr, rank);
++            } else {
++                ranks.entry(ptr).or_insert(rank);
++            }
++        }
 +        let mut slots = smallvec::SmallVec::<[Option<Arc<Recording>>; 32]>::new();
 +        slots.resize_with(pending.len(), || None);
          let mut ready = held(queue);
          for _ in 0..ready.queue.len() {
              let rec = ready.queue.pop_front().unwrap();
-@@ -1984,8 +1986,8 @@
+-            if let Some(&rank) = ranks.get(&(Arc::as_ptr(&rec) as usize))
++            let ptr = Arc::as_ptr(&rec) as usize;
++            let rank = if let Some(small_ranks) = &small_ranks {
++                small_ranks.get(ptr)
++            } else {
++                ranks.get(&ptr).copied()
++            };
++            if let Some(rank) = rank
+                 && !rec.done() && slots[rank].is_none()
+             {
+                 slots[rank] = Some(rec);
+@@ -1984,8 +2000,8 @@
      let mut inline_lists = 0usize;
      let mut waits = 0usize;
      let mut out = Vec::with_capacity(lists.len());
@@ -392,12 +425,43 @@
      // Pre-mark every incomplete recording in this batch before closing any list
      // so workers waking or hitting a chunk boundary immediately see the full
      // batch (including large recordings near the end of `lists`).
+@@ -3556,7 +3572,7 @@
+             seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+             seed >> 12
+         };
+-        for n in [0, 1, 15, 16, 17, 64] {
++        for n in [0, 1, 15, 16, 17, 24, 32, 33, 64] {
+             for by_size in [false, true] {
+                 for idle in 0..=6 {
+                     let jobs: Vec<_> = (0..70).map(|i| {
 --- /dev/null
 +++ b/crates/larp-gpu/src/list/thin/order.rs
-@@ -0,0 +1,45 @@
+@@ -0,0 +1,106 @@
 +#[cfg(test)]
 +mod tests {
 +    use super::*;
++    #[test]
++    fn small_ranks_match_first_occurrence_even_with_collisions() {
++        let mut seed = 7usize;
++        for n in 0..=32 {
++            for _ in 0..128 {
++                let mut ranks = SmallRanks::new();
++                let mut expected = std::collections::HashMap::new();
++                for rank in 0..n {
++                    seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
++                    // Aligned nonzero addresses, with many repeated entries.
++                    let key = ((seed >> 9) % 40 + 1) << 4;
++                    ranks.insert_first(key, rank);
++                    expected.entry(key).or_insert(rank);
++                }
++                for id in 1..=64 {
++                    let key = id << 4;
++                    assert_eq!(ranks.get(key), expected.get(&key).copied());
++                }
++            }
++        }
++    }
++
 +    #[test]
 +    fn stable_and_once() {
 +        for n in 0..=96 {
@@ -412,6 +476,45 @@
 +            assert_eq!(jobs, baseline);
 +            assert!(reads.into_iter().all(|v| v <= 1));
 +        }
++    }
++}
++
++// Inline first-occurrence lookup for queues of up to 32 live Arc pointers.
++// Zero marks an empty slot, and at most half the 64 slots can be occupied.
++pub(crate) struct SmallRanks {
++    keys: [usize; 64],
++    ranks: [u8; 64],
++}
++
++impl SmallRanks {
++    pub(crate) fn new() -> Self {
++        Self { keys: [0; 64], ranks: [0; 64] }
++    }
++
++    #[inline]
++    fn slot(&self, key: usize) -> usize {
++        debug_assert_ne!(key, 0);
++        let mut i = (((key >> 4) as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 58) as usize;
++        while self.keys[i] != 0 && self.keys[i] != key {
++            i = (i + 1) & 63;
++        }
++        i
++    }
++
++    #[inline]
++    pub(crate) fn insert_first(&mut self, key: usize, rank: usize) {
++        debug_assert!(rank < 32);
++        let i = self.slot(key);
++        if self.keys[i] == 0 {
++            self.keys[i] = key;
++            self.ranks[i] = rank as u8;
++        }
++    }
++
++    #[inline]
++    pub(crate) fn get(&self, key: usize) -> Option<usize> {
++        let i = self.slot(key);
++        (self.keys[i] == key).then_some(self.ranks[i] as usize)
 +    }
 +}
 +
@@ -587,5 +690,171 @@
 +        let before = COUNT.load(Relaxed);
 +        order::largest_first(&mut jobs, |i| (*i % 3 == 0, i % 5));
 +        assert_eq!(COUNT.load(Relaxed) - before, 0, "n={n}");
++    }
++}
+--- /dev/null
++++ b/crates/larp-gpu/src/frame/tick_division.rs
+@@ -0,0 +1,37 @@
++//! Count elapsed frame periods with a narrow division where both operands fit.
++//! A full-width fallback preserves behaviour for very long runtimes and inputs.
++
++#[inline]
++pub(crate) fn periods(elapsed: u128, interval: u128) -> u128 {
++    let interval = interval.max(1);
++    match (u64::try_from(elapsed), u64::try_from(interval)) {
++        (Ok(elapsed), Ok(interval)) => u128::from(elapsed / interval),
++        _ => elapsed / interval,
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn matches_full_width_division_at_boundaries() {
++        for elapsed in [0, 1, u64::MAX as u128 - 1, u64::MAX as u128, u64::MAX as u128 + 1, u128::MAX] {
++            for interval in [0, 1, 16_667_000, u64::MAX as u128, u64::MAX as u128 + 1, u128::MAX] {
++                assert_eq!(periods(elapsed, interval), elapsed / interval.max(1));
++            }
++        }
++    }
++
++    #[test]
++    fn matches_full_width_division_for_varied_inputs() {
++        let mut x = 0x1234_5678_9abc_def0u64;
++        for _ in 0..100_000 {
++            x = x.wrapping_mul(6364136223846793005).wrapping_add(1);
++            let elapsed = u128::from(x);
++            x = x.wrapping_mul(6364136223846793005).wrapping_add(1);
++            let interval = u128::from(x);
++            assert_eq!(periods(elapsed, interval), elapsed / interval.max(1));
++        }
++    }
++}
+--- /dev/null
++++ b/bench_tick_division.rs
+@@ -0,0 +1,37 @@
++//! Standalone CPU microbenchmark for the frame tick quotient, not a game FPS test.
++//! Run with: rustc --edition 2024 -O bench_tick_division.rs -o /tmp/tick-bench && /tmp/tick-bench
++
++#[path = "crates/larp-gpu/src/frame/tick_division.rs"]
++mod tick_division;
++
++use std::{hint::black_box, time::{Duration, Instant}};
++
++#[inline(never)]
++fn original(elapsed: Duration, interval: Duration) -> u128 {
++    elapsed.as_nanos() / interval.as_nanos().max(1)
++}
++
++#[inline(never)]
++fn candidate(elapsed: Duration, interval: Duration) -> u128 {
++    tick_division::periods(elapsed.as_nanos(), interval.as_nanos())
++}
++
++fn main() {
++    const ITERATIONS: u64 = 10_000_000;
++    for run in 0..4 {
++        for variant in [run % 2, 1 - run % 2] {
++            let start = Instant::now();
++            let mut checksum = 0u128;
++            for i in 0..ITERATIONS {
++                let elapsed = black_box(Duration::new(black_box(i % 3600), black_box((i % 1000) as u32)));
++                let interval = black_box(Duration::from_micros(black_box(16_667)));
++                checksum = checksum.wrapping_add(if variant == 0 {
++                    original(elapsed, interval)
++                } else {
++                    candidate(elapsed, interval)
++                });
++            }
++            println!("run {run} {} {:?} checksum {}", if variant == 0 { "original" } else { "candidate" }, start.elapsed(), black_box(checksum));
++        }
++    }
++}
+--- /dev/null
++++ b/bench_super_rank.rs
+@@ -0,0 +1,83 @@
++//! Compare first-occurrence lookups used in promote_pending.
++//!
++//! rustc --edition 2024 -O bench_super_rank.rs -o bench-super-rank
++//! ./bench-super-rank
++//!
++//! This isolates rank-table construction and lookups. It does not measure a
++//! complete queue promotion, rendering, frame time, resource use, or game FPS.
++#[allow(dead_code)]
++#[path = "crates/larp-gpu/src/list/thin/order.rs"]
++mod order;
++
++use std::{
++    collections::HashMap,
++    hash::{BuildHasherDefault, Hasher},
++    hint::black_box,
++    sync::Arc,
++    time::Instant,
++};
++
++// Same pointer hashing used by the engine's FastMap.
++#[derive(Default)]
++struct KeyHasher(u64);
++impl Hasher for KeyHasher {
++    fn finish(&self) -> u64 { self.0 }
++    fn write(&mut self, bytes: &[u8]) {
++        for &byte in bytes { self.write_u64(u64::from(byte)); }
++    }
++    fn write_u64(&mut self, value: u64) {
++        let h = (self.0 ^ value ^ (value >> 32)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
++        self.0 = h ^ (h >> 29);
++    }
++    fn write_usize(&mut self, value: usize) { self.write_u64(value as u64); }
++}
++
++fn run(pending: &[usize], ready: &[usize], baseline: bool) -> f64 {
++    const ITERATIONS: usize = 100_000;
++    let started = Instant::now();
++    let mut sum = 0usize;
++    for _ in 0..ITERATIONS {
++        let pending = black_box(pending);
++        let ready = black_box(ready);
++        if baseline {
++            let mut ranks: HashMap<usize, usize, BuildHasherDefault<KeyHasher>> = HashMap::default();
++            ranks.reserve(pending.len());
++            for (rank, &ptr) in pending.iter().enumerate() {
++                ranks.entry(ptr).or_insert(rank);
++            }
++            for ptr in ready {
++                sum = sum.wrapping_add(ranks.get(ptr).copied().unwrap_or(0));
++            }
++        } else {
++            let mut ranks = order::SmallRanks::new();
++            for (rank, &ptr) in pending.iter().enumerate() {
++                ranks.insert_first(ptr, rank);
++            }
++            for &ptr in ready {
++                sum = sum.wrapping_add(ranks.get(ptr).unwrap_or(0));
++            }
++        }
++        black_box(sum);
++    }
++    started.elapsed().as_nanos() as f64 / ITERATIONS as f64
++}
++
++fn main() {
++    // Live pointers and a mix of matching and nonmatching queued entries.
++    let objects: Vec<_> = (0..128).map(Arc::new).collect();
++    let pointers: Vec<_> = objects.iter().map(|object| Arc::as_ptr(object) as usize).collect();
++    for pending_len in [16, 24, 32] {
++        for ready_len in [16, 32, 64, 128] {
++            let mut samples = [Vec::new(), Vec::new()];
++            // Alternate order so that short-lived load changes affect both cases.
++            for iteration in 0..6 {
++                for j in 0..2 {
++                    let choice = (iteration + j) % 2;
++                    samples[choice].push(run(&pointers[..pending_len], &pointers[..ready_len], choice == 0));
++                }
++            }
++            for values in &mut samples { values.sort_by(f64::total_cmp); }
++            println!("pending={pending_len:2} ready={ready_len:3} baseline={:.1} ns inline={:.1} ns", samples[0][3], samples[1][3]);
++        }
 +    }
 +}
